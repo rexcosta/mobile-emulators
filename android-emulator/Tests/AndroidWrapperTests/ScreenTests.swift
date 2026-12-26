@@ -25,12 +25,15 @@ import Testing
     private final class Recorder: Sendable {
         let gate = Gate()
         let ended = Received<Bool>()
+        /// What is in /data/local/tmp already.
+        let files: [String]
         let apiLevel: String
         let started: Turns<CommandResult>
         let pulls: Turns<CommandResult>
 
         /// `started` answers whether the video has begun, and `pulls` whether it was copied.
-        init(apiLevel: String = "36", started: [CommandResult] = [.out("recording\n")], pulls: [CommandResult] = [.ok]) {
+        init(files: [String] = [], apiLevel: String = "36", started: [CommandResult] = [.out("recording\n")], pulls: [CommandResult] = [.ok]) {
+            self.files = files
             self.apiLevel = apiLevel
             self.started = Turns(started)
             self.pulls = Turns(pulls)
@@ -40,6 +43,7 @@ import Testing
             StubRunner { [self] call, onErrorLine in
                 let shell = call.shell ?? ""
                 if shell.contains("getprop") { return .out("\(apiLevel)\n") }
+                if shell == "ls /data/local/tmp" { return .out(files.map { "\($0)\n" }.joined()) }
                 if shell.contains("screenrecord") {
                     onErrorLine("4321")
                     defer { ended.add(true) }
@@ -245,6 +249,73 @@ import Testing
         _ = try await runner.client().screen.startRecording(of: .emulator, to: file)
         try await eventually("the video is deleted") { runner.shellLines.last?.hasPrefix("rm -f /data/local/tmp/") == true }
         #expect(recorder.ended.values == [true])
+    }
+
+    /// Starts a recording as the app with this process, stops it, and gives the name of its video on the device.
+    private func video(ofApp process: pid_t) async throws -> String {
+        let runner = Recorder().runner()
+        var client = runner.client()
+        client.adb.appProcess = process
+        try await client.screen.startRecording(of: .emulator, to: file).stop()
+        let line = try #require(runner.shellLines.first { $0.contains("screenrecord") })
+        return try #require(line.split(separator: "/").last.map(String.init))
+    }
+
+    /// No `deinit` runs when an app is killed, so its video stays on the device.
+    @Test func theVideosOfAppsThatEndedAreDeletedBeforeTheNextRecording() async throws {
+        let ended = try await [video(ofApp: 4242), video(ofApp: 4242), video(ofApp: 4343)]
+        // One of an app that still runs may be one that records, or one that is recorded and not saved yet.
+        let running = try await [video(ofApp: 4444), video(ofApp: getpid())]
+        // As the same app on another Mac would name it: its processes can't be looked for on this one.
+        let parts = ended[0].split(separator: "-", omittingEmptySubsequences: false)
+        let elsewhere = ([parts[0], "00000000"] + parts[2...]).joined(separator: "-")
+        let others = ["AndroidWrapper-36C8E660-ECF3-425E-8839-777328528FB9.mp4", "AndroidWrapper-notes.txt", "AndroidWrapper", "demo.mp4", "4242"]
+
+        let runner = Recorder(files: ended + running + [elsewhere] + others).runner()
+        let recording = try await runner.client(isRunning: { ![4242, 4343].contains($0) }).screen.startRecording(of: .emulator, to: file)
+        let deletions = runner.shellLines.filter { $0.hasPrefix("rm") }
+        #expect(deletions == ["rm -f " + ended.map { "/data/local/tmp/\($0)" }.joined(separator: " ")])
+        let lines = runner.shellLines
+        #expect(try #require(lines.firstIndex { $0.hasPrefix("rm") }) < #require(lines.firstIndex { $0.contains("screenrecord") }), "it makes room first")
+        try await recording.stop()
+    }
+
+    @Test func aDeviceWithoutLeftVideosIsNotAskedToDeleteAny() async throws {
+        let runner = Recorder(files: ["demo.mp4"]).runner()
+        let recording = try await runner.client(isRunning: { _ in false }).screen.startRecording(of: .emulator, to: file)
+        #expect(!runner.shellLines.contains { $0.hasPrefix("rm") })
+        try await recording.stop()
+    }
+
+    /// Anyone can make a file there. What the device's shell gets must stay one name.
+    @Test func aNameThatIsNoVideoOfThisPackageIsNeverRunByTheDevicesShell() async throws {
+        let video = try await video(ofApp: 4242)
+        let hostile = ["", "$(reboot)", " x", ";reboot"].map { video.replacingOccurrences(of: ".mp4", with: "\($0).mp4") }
+        let runner = Recorder(files: hostile).runner()
+        let recording = try await runner.client(isRunning: { _ in false }).screen.startRecording(of: .emulator, to: file)
+        #expect(runner.shellLines.filter { $0.hasPrefix("rm") } == ["rm -f /data/local/tmp/\(video)"])
+        try await recording.stop()
+    }
+
+    @Test(arguments: ["ls ", "rm "]) func leftVideosThatCannotBeDeletedDoNotStopARecording(command: String) async throws {
+        let recorder = Recorder(files: [try await video(ofApp: 4242)])
+        let runner = StubRunner { call, onErrorLine in
+            if (call.shell ?? "").hasPrefix(command) { return .err("\(command): Permission denied\n") }
+            return try await recorder.runner().run(call.executable, call.arguments, timeout: call.timeout, onErrorLine: onErrorLine)
+        }
+        let recording = try await runner.client(isRunning: { _ in false }).screen.startRecording(of: .emulator, to: file)
+        #expect(runner.shellLines.contains { $0.hasPrefix(command) })
+        try await recording.stop()
+        #expect(try Data(contentsOf: file) == Data("video".utf8))
+    }
+
+    @Test func aStartThatIsCancelledWhileItDeletesLeftVideosRecordsNothing() async throws {
+        let runner = StubRunner { call in
+            if (call.shell ?? "").hasPrefix("ls ") { throw CancellationError() }
+            return .out("36\n")
+        }
+        await #expect(throws: Android.Error.cancelled) { try await runner.client().screen.startRecording(of: .emulator, to: file) }
+        #expect(!runner.shellLines.contains { $0.contains("screenrecord") })
     }
 
     @Test func aCancelledStartLeavesNoRecordingBehind() async throws {

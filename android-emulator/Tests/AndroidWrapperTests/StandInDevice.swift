@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import AndroidWrapper
 
 /// adb, the emulator and a device, as small shell programs in a folder of the test: the real runner starts them, and the
@@ -25,6 +26,9 @@ final class StandInDevice: Sendable {
         ))
     }
 
+    /// Starts the emulator that `Android.Device.emulator` is.
+    func startEmulator() async throws { #expect(try await client().emulators.start("Pixel_9_API_36") == .emulator) }
+
     func has(_ name: String) -> Bool { FileManager.default.fileExists(atPath: folder.url.appending(path: name).path) }
     func text(_ name: String) throws -> String { try String(contentsOf: folder.url.appending(path: name), encoding: .utf8) }
     /// The emulator's process; nil when it doesn't run.
@@ -41,6 +45,7 @@ final class StandInDevice: Sendable {
                 echo 'List of devices attached'
                 if [ -e "$root/running" ]; then echo 'emulator-5554          device product:p model:sdk_gphone64_arm64 device:d transport_id:1'; fi ;;
             emu)
+                [ -e "$root/running" ] || { echo 'error: could not connect to TCP port 5554: Connection refused' >&2; exit 1; }
                 case "$2 $3" in
                 'avd name') cat "$root/name"; echo OK ;;
                 'kill ') kill "$(cat "$root/running")"; echo 'OK: killing emulator, bye bye' ;;
@@ -51,7 +56,7 @@ final class StandInDevice: Sendable {
             esac
             """#,
         "emulator": #"""
-            [ "$1" = -list-avds ] && { echo Pixel_9_API_36; exit; }
+            [ "$1" = -list-avds ] && { echo Pixel_9_API_36; echo Medium_Phone; exit; }
             [ "$3" = -fail ] && { echo 'INFO         | starting'; echo 'FATAL        | No space left'; exit 1; }
             printf '%s\0' "$@" > "$root/arguments"
             echo "$2" > "$root/name"

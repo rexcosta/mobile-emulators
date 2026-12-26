@@ -26,6 +26,7 @@ extension Android {
         /// sound, stays on the device until `Recording.stop()` copies it to `file` on this Mac, in a folder that exists.
         ///
         /// Keep the recording until you stop it: when nothing holds it any more, or the app quits, it ends without a copy.
+        /// The video of an app that quit stays on the device until the next recording there, from the same Mac.
         func startRecording(of device: Device, to file: URL, options: RecordingOptions) async throws(Error) -> any Recording
     }
 

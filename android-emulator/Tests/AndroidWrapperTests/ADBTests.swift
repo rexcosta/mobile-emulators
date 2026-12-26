@@ -82,10 +82,15 @@ import Testing
         ("apps.clearData", { c in try await c.apps.clearData(of: "com.example.app", on: .emulator) }),
         ("apps.open", { c in try await c.apps.open(URL(string: "myapp://settings")!, on: .emulator) }),
     ]
+    /// The calls on a device. The others ask about no single one.
+    static let callsOnADevice = calls.filter { !["devices.list", "emulators.list", "emulators.start"].contains($0.0) }
 
     @Test(arguments: calls.indices) func aCancelledTaskThrowsCancelled(index: Int) async {
-        let client = StubRunner { _ in throw CancellationError() }.client()
-        await #expect(throws: Android.Error.cancelled, "\(Self.calls[index].0)") { try await Self.calls[index].1(client) }
+        // While the emulator is asked for its AVD, or after that.
+        for avd in [nil, Android.Device.emulator.avdName] {
+            let client = StubRunner(avd: avd) { _ in throw CancellationError() }.client()
+            await #expect(throws: Android.Error.cancelled, "\(Self.calls[index].0)") { try await Self.calls[index].1(client) }
+        }
     }
 
     @Test(arguments: calls.indices) func withoutAdbNothingRuns(index: Int) async {
@@ -95,11 +100,54 @@ import Testing
         #expect(runner.calls.isEmpty)
     }
 
-    @Test(arguments: calls.indices) func aDeviceThatWentAwayIsNotFound(index: Int) async {
-        let (name, call) = Self.calls[index]
-        guard !["devices.list", "emulators.list", "emulators.start"].contains(name) else { return }  // They ask about no single device.
+    @Test(arguments: callsOnADevice.indices) func aDeviceThatWentAwayIsNotFound(index: Int) async {
+        let (name, call) = Self.callsOnADevice[index]
         let client = StubRunner(.err("error: device 'emulator-5554' not found\n")).client()
         await #expect(throws: Android.Error.notFound, "\(name)") { try await call(client) }
+    }
+
+    /// The next emulator takes the first free port, and so the serial of the one before.
+    @Test(arguments: callsOnADevice.indices) func anotherEmulatorAtThePortIsNotFoundAndLeftAlone(index: Int) async {
+        let (name, call) = Self.callsOnADevice[index]
+        let runner = StubRunner(avd: "Medium_Phone", .ok)
+        await #expect(throws: Android.Error.notFound, "\(name)") { try await call(runner.client()) }
+        #expect(runner.calls.isEmpty, "\(name)")
+    }
+
+    /// In its first seconds, an emulator has its port, but may not answer. adb doesn't list it yet, and `adb emu` reaches it all the same.
+    @Test(arguments: callsOnADevice.indices) func anotherEmulatorThatHasOnlyJustStartedIsLeftAloneToo(index: Int) async {
+        let (name, call) = Self.callsOnADevice[index]
+        let runner = StubRunner(avd: nil) { call in
+            if call.command == .avdName { throw CommandError.timedOut }
+            return call.command.first == "devices" ? .out("List of devices attached\n\n") : .ok
+        }
+        await #expect(throws: Android.Error.notFound, "\(name)") { try await call(runner.client()) }
+        #expect(runner.commands.allSatisfy { $0 == .avdName || $0 == ["devices", "-l"] }, "\(name)")
+    }
+
+    @Test func aCommandThatRunsAsLongAsTheAppIsNotForAnotherEmulatorEither() async {
+        let runner = StubRunner(avd: "Medium_Phone", .ok)
+        await #expect(throws: Android.Error.notFound) { try await runner.client().adb.runForThisApp(["shell", "screenrecord"], on: .emulator) { _ in } }
+        #expect(runner.calls.isEmpty)
+    }
+
+    @Test func anEmulatorThatDoesNotAnswerMayOnlyBeBusy() async throws {
+        let runner = StubRunner(avd: nil) { call in
+            if call.command == .avdName { throw CommandError.timedOut }
+            return call.command.first == "devices" ? .out("List of devices attached\nemulator-5554          device transport_id:1\n") : .ok
+        }
+        try await runner.client(settings: .defaults).files.makeFolder("/sdcard/a", on: .emulator)
+        #expect(runner.commands == [.avdName, ["devices", "-l"], ["shell", "mkdir -p /sdcard/a"]])
+        #expect(runner.calls.first?.timeout == 5, "it isn't waited for as long as for a command")
+    }
+
+    @Test func onlyAnEmulatorWithANameIsAskedForIt() async throws {
+        let unnamed = Android.Device(serial: "emulator-5554", state: .online, isEmulator: true, avdName: nil, model: nil)
+        for device in [unnamed, .phone] {
+            let runner = StubRunner(avd: nil, .ok)
+            try await runner.client().files.makeFolder("/sdcard/a", on: device)
+            #expect(runner.commands == [["shell", "mkdir -p /sdcard/a"]])
+        }
     }
 
     @Test(arguments: ["shutDown", "snapshots", "saveSnapshot", "loadSnapshot", "deleteSnapshot"]) func aPhoneIsNotAnEmulator(call: String) async {

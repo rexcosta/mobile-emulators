@@ -55,7 +55,7 @@ if let phone = try await simulators.devices().last(where: { $0.isAvailable && $0
 Add the package to your `Package.swift`, with the products you need:
 
 ```swift
-dependencies: [.package(url: "https://github.com/rexcosta/mobile-emulators", branch: "main")],
+dependencies: [.package(url: "https://github.com/rexcosta/mobile-emulators", from: "1.0.0")],
 targets: [
     .target(name: "YourTarget", dependencies: [
         .product(name: "AndroidWrapper", package: "mobile-emulators"),
@@ -64,7 +64,7 @@ targets: [
 ]
 ```
 
-The package has no tagged version yet, so this follows `main`. When a version is tagged, use `from: "<version>"` in place of `branch: "main"`. For a copy on your Mac, use `.package(path: "../mobile-emulators")`.
+For a copy on your Mac, use `.package(path: "../mobile-emulators")`.
 
 An app with the App Sandbox can't start `adb`, the emulator or `simctl`.
 

@@ -3,6 +3,7 @@ import os
 
 struct ADBScreen: Android.ScreenClient {
     var adb: ADB
+    var isRunning: @Sendable (pid_t) -> Bool
 
     func screenshot(of device: Android.Device) async throws(Android.Error) -> Data {
         try await withAndroidErrors {
@@ -20,10 +21,24 @@ struct ADBScreen: Android.ScreenClient {
             guard FileManager.default.fileExists(atPath: folder) else { throw Android.Error.failed("There is no folder at \(folder)") }
 
             let sdk = try await adb.shell("getprop ro.build.version.sdk", on: device).successful()
+            try await deleteLeftVideos(on: device)
             // If this throws, or its task is cancelled, the recording is let go, and cleans up.
             let recording = ADBRecording(of: device, to: file, arguments: Self.arguments(options, apiLevel: Int(sdk.text) ?? 0), adb: adb)
             try await recording.waitUntilItRecords()
             return recording
+        }
+    }
+
+    /// Deletes the videos of apps that ended while they recorded: no `deinit` ran for those. An app that still runs may want
+    /// its video, also when the recorder has ended at its time limit.
+    private func deleteLeftVideos(on device: Android.Device) async throws {
+        do {
+            let files = try await adb.shell("ls \(DeviceVideo.folder)", on: device).successful().text.split(whereSeparator: \.isNewline)
+            let left = files.compactMap { DeviceVideo(name: String($0)) }.filter { !isRunning($0.app) }
+            if left.isEmpty { return }
+            _ = try await adb.shell("rm -f \(left.map(\.path).joined(separator: " "))", on: device)
+        } catch let error where !(error is CancellationError) {
+            // They stay for a later recording, and are no reason not to make this one.
         }
     }
 
@@ -36,6 +51,41 @@ struct ADBScreen: Android.ScreenClient {
     }
 }
 
+/// A video on the device, which stays there until its app copies it. The name says whose it is: this Mac's, and of which
+/// process. So another app can tell what was left behind.
+struct DeviceVideo {
+    static let folder = "/data/local/tmp"
+    /// The process of the app that records it. Another one may have the same number later, and then the video stays longer.
+    let app: pid_t
+    let name: String
+    var path: String { "\(Self.folder)/\(name)" }
+
+    /// A new one.
+    init(app: pid_t) {
+        self.app = app
+        name = "AndroidWrapper-\(Self.mac)-\(app)-\(UUID().uuidString).mp4"
+    }
+
+    /// The one with this file name. nil for any other file, and for a video from another Mac.
+    init?(name: String) {
+        let parts = name.split(separator: "-", maxSplits: 3, omittingEmptySubsequences: false)
+        guard parts.count == 4, parts[0] == "AndroidWrapper", parts[1] == Self.mac, let app = pid_t(parts[2]),
+            parts[3].hasSuffix(".mp4"), UUID(uuidString: String(parts[3].dropLast(".mp4".count))) != nil
+        else { return nil }
+        self.app = app
+        self.name = name
+    }
+
+    /// The start of this Mac's ID. A phone on Wi-Fi can be used from two Macs, and only this one's processes can be looked for.
+    private static let mac: String = {
+        // Without an answer, it stays a random one: then no video is taken for one of this Mac.
+        var id = withUnsafeBytes(of: UUID().uuid) { [UInt8]($0) }
+        var patience = timespec(tv_sec: 1, tv_nsec: 0)
+        _ = gethostuuid(&id, &patience)
+        return id.prefix(4).map { String(format: "%02x", $0) }.joined()
+    }()
+}
+
 /// A recording that runs on the device, in an `adb shell` that lasts as long as it does. When nobody holds this value any
 /// more, the recording ends and its video is deleted from the device.
 actor ADBRecording: Android.Recording {
@@ -43,7 +93,7 @@ actor ADBRecording: Android.Recording {
     nonisolated let file: URL
     private let adb: ADB
     /// The video on the device.
-    private let video = "/data/local/tmp/AndroidWrapper-\(UUID().uuidString).mp4"
+    private let video: String
     private let recorder: Task<CommandResult, any Error>
     private let progress = OSAllocatedUnfairLock(initialState: Progress())
     private var wasAskedToStop = false
@@ -60,6 +110,7 @@ actor ADBRecording: Android.Recording {
         self.device = device
         self.file = file
         self.adb = adb
+        video = DeviceVideo(app: adb.appProcess).path
         // `exec` gives the recorder the shell's process ID, and Android's signal when adb's connection ends: it completes
         // the video then, too.
         let line = "echo $$ >&2; exec screenrecord \((arguments + [video]).joined(separator: " "))"
@@ -149,6 +200,7 @@ extension ADB {
         _ arguments: [String], on device: Android.Device, onErrorLine: @escaping @Sendable (String) -> Void
     ) async throws -> CommandResult {
         guard let adb = locateTools().adb else { throw Android.Error.adbMissing }
+        try await checkAVD(of: device)
         // The shell becomes adb (`exec`). Next to it, a loop looks every 2 seconds whether the app and adb are there.
         let line = #"(while kill -0 "$0" && kill -0 $$; do sleep 2; done; kill $$) >/dev/null 2>&1 & exec "$@""#
         let command = ["-c", line, "\(appProcess)", adb.path, "-s", device.serial] + arguments

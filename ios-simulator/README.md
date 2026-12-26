@@ -40,7 +40,7 @@ do {
 ## What it does
 
 - **Xcode:** `isInstalled` says whether Xcode is there. It is looked for in `DEVELOPER_DIR`, then where `xcode-select` points, then at `/Applications/Xcode.app`. So it is found, too, when `xcode-select` points at the Command Line Tools.
-- **Devices:** `devices` gives every simulator, sorted by OS and then by name. A device whose OS was removed from Xcode is there too, with `isAvailable` false. The other calls name a device by its `id`, the UDID.
+- **Devices:** `devices` gives every simulator, sorted by OS and then by name. A device whose OS was removed from Xcode is there too, with `isAvailable` false. `lastStarted` says when a device last started: an app that reads the list every few seconds can notice a restart by it, because the state is `booted` before and after. The other calls name a device by its `id`, the UDID.
 - **Starting and stopping:** `boot` and `reboot` return when the device has finished starting. It has no window until Xcode's Device Hub is opened (Simulator.app in older versions). `boot` for a device that is booted, and `shutdown` for one that is shut down, do nothing. `shutdownAll` shuts down every device.
 - **The home screen:** after `boot` and `reboot`, the screen shows the Apple logo for some seconds more. `waitForHomeScreen` waits until the home screen is there. Its wallpaper, icons and widgets may still be loading then. For a device that has been on for longer it returns at once, or after the `timeout` below if an app keeps the edges of the screen black, as they are during a start.
 - **Screenshots:** `screenshot` saves a PNG, or a JPEG, TIFF, BMP or GIF. It replaces a file that is there.

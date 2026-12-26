@@ -78,6 +78,7 @@ private struct FakeSimulators: Simulator.Client {
 
     @Test func anAppMakesEveryModel() {
         #expect(device.runtime.name == "iOS 27.2")
+        #expect(device.lastStarted == nil, "a device from before the package had it still compiles")
         #expect(Simulator.App(bundleID: "com.example.app", name: "App", isSystemApp: false, dataContainer: nil, groupContainers: [:]).id == "com.example.app")
         #expect(Simulator.Settings() == .defaults)
         #expect(Simulator.Settings(timeout: 5) != .defaults)

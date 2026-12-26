@@ -3,6 +3,9 @@ import Testing
 @testable import AndroidWrapper
 
 /// Stands in for adb and the emulator: answers each command, and records it.
+///
+/// Before each command on an emulator, the client asks the one at that port for its AVD. The stub answers that with `avd`, and
+/// doesn't record it, so that a test sees its own commands only. When `avd` is nil, that question is a command like any other.
 final class StubRunner: CommandRunner, @unchecked Sendable {
     struct Call: Equatable, Sendable {
         var executable: String
@@ -24,14 +27,20 @@ final class StubRunner: CommandRunner, @unchecked Sendable {
 
     private let lock = NSLock()
     private var recorded: [Call] = []
+    private let avd: String?
     private let answer: @Sendable (Call, @escaping ErrorLine) async throws -> CommandResult
 
-    init(answer: @escaping @Sendable (Call, @escaping ErrorLine) async throws -> CommandResult) { self.answer = answer }
-    convenience init(_ answer: @escaping @Sendable (Call) async throws -> CommandResult) { self.init { call, _ in try await answer(call) } }
+    init(avd: String? = Android.Device.emulator.avdName, answer: @escaping @Sendable (Call, @escaping ErrorLine) async throws -> CommandResult) {
+        self.avd = avd
+        self.answer = answer
+    }
+    convenience init(avd: String? = Android.Device.emulator.avdName, _ answer: @escaping @Sendable (Call) async throws -> CommandResult) {
+        self.init(avd: avd) { call, _ in try await answer(call) }
+    }
     /// Answers in turn, one per command, then the last one again and again.
-    convenience init(_ answers: CommandResult...) {
+    convenience init(avd: String? = Android.Device.emulator.avdName, _ answers: CommandResult...) {
         let turns = Turns(answers)
-        self.init { _ in turns.next() }
+        self.init(avd: avd) { _ in turns.next() }
     }
 
     var calls: [Call] { lock.withLock { recorded } }
@@ -42,6 +51,7 @@ final class StubRunner: CommandRunner, @unchecked Sendable {
         _ executable: String, _ arguments: [String], timeout: TimeInterval, onErrorLine: @escaping ErrorLine
     ) async throws -> CommandResult {
         let call = Call(executable: executable, arguments: arguments, timeout: timeout)
+        if let avd, call.command == .avdName { return .out("\(avd)\r\nOK\r\n") }
         lock.withLock { recorded.append(call) }
         return try await answer(call, onErrorLine)
     }
@@ -56,6 +66,11 @@ final class StubRunner: CommandRunner, @unchecked Sendable {
         client.isRunning = isRunning
         return client
     }
+}
+
+extension [String] {
+    /// The question to an emulator which AVD it runs.
+    static let avdName = ["emu", "avd", "name"]
 }
 
 /// Gives its values in turn, then the last one again and again.

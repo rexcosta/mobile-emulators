@@ -4,11 +4,11 @@ import Testing
 
 @Suite struct DevicesListTests {
     private func list(_ text: String, avdName: CommandResult = .out("Pixel_9_API_36\r\nOK\r\n")) async throws -> [Android.Device] {
-        try await StubRunner { $0.command == ["devices", "-l"] ? .out(text) : avdName }.client().devices.list()
+        try await StubRunner(avd: nil) { $0.command == ["devices", "-l"] ? .out(text) : avdName }.client().devices.list()
     }
 
     @Test func emulatorsAndPhonesAreRead() async throws {
-        let runner = StubRunner { call in
+        let runner = StubRunner(avd: nil) { call in
             call.command == ["devices", "-l"] ? .out("""
                 List of devices attached
                 emulator-5554          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 device:emu64a transport_id:1
@@ -48,7 +48,7 @@ import Testing
     }
 
     @Test func anEmulatorThatIsStuckDoesNotHoldUpTheListForLong() async throws {
-        let runner = StubRunner { call in
+        let runner = StubRunner(avd: nil) { call in
             guard call.command.first == "devices" else { throw CommandError.timedOut }
             return .out("List of devices attached\nemulator-5554          device model:sdk_gphone64_arm64 transport_id:1\n")
         }
@@ -57,7 +57,7 @@ import Testing
     }
 
     @Test func aCancelWhileAnEmulatorIsAskedIsNotTakenForNoName() async {
-        let runner = StubRunner { call in
+        let runner = StubRunner(avd: nil) { call in
             guard call.command.first == "devices" else { throw CancellationError() }
             return .out("List of devices attached\nemulator-5554          device transport_id:1\n")
         }
@@ -102,6 +102,13 @@ import Testing
         let runner = StubRunner(gone)
         await #expect(throws: Android.Error.notFound) { try await runner.client().devices.waitUntilBooted(.emulator) }
         #expect(runner.calls.count == 10)
+    }
+
+    @Test func anotherEmulatorThatTakesThePortDuringTheWaitIsNotTheOne() async {
+        let names = Turns(["Pixel_9_API_36", "Medium_Phone"])
+        let runner = StubRunner(avd: nil) { $0.command == .avdName ? .out("\(names.next())\r\nOK\r\n") : .out("0\n") }
+        await #expect(throws: Android.Error.notFound) { try await runner.client().devices.waitUntilBooted(.emulator) }
+        #expect(runner.shellLines.count == 1, "the other one isn't asked whether it has started")
     }
 
     @Test func itWaitsWhileTheDeviceIsOfflineOrStarting() async throws {

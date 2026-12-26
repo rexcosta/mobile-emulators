@@ -27,7 +27,7 @@ A Swift package for macOS 14+, in Swift 6 language mode, with one target, `Andro
 A method of an area:
 
 - wraps its body in `withAndroidErrors { }`, which turns `CommandError` and `CancellationError` into an `Android.Error`;
-- runs commands with `adb.run`, `adb.shell` (the device's shell) or `adb.console` (an emulator's console). They throw when adb can't use the device. For any other failure, `.successful()` throws the command's words, or the method reads what it means;
+- runs commands with `adb.run`, `adb.shell` (the device's shell) or `adb.console` (an emulator's console). They throw when adb can't use the device, or when another emulator has its port. For any other failure, `.successful()` throws the command's words, or the method reads what it means;
 - puts a wait in `withTimeLimit`, with one of the limits of `Android.Settings`.
 
 ### What adb and Android do that isn't obvious
@@ -35,11 +35,13 @@ A method of an area:
 - `adb shell` passes one line to the device's shell. Everything that comes from the app goes through `ADB.quoted`, or is checked first (package names, snapshot names).
 - Exit codes lie: `adb root`, `adb emu` and `am start` exit with 0 when they fail. Their words are read instead ("restarting adbd as root", "KO:", "Error:"). The emulator says "OK" when it deletes a snapshot that isn't there.
 - `adb exec-out` has no exit code, and mixes errors into the output. `adb shell` without a terminal gives the bytes untouched.
+- An emulator takes the first free port, and its serial is only that port. `adb emu` goes straight to the port, also when adb doesn't list the emulator: a new one isn't listed for about 10 seconds. So before each command on an emulator, `ADB.checkAVD` asks the one at the port for its AVD, which takes 10 milliseconds. One that doesn't answer may only be busy.
 - While Android starts or stops, adb lists a device as offline, or not at all for a moment: see `ADB.wait`.
 - An emulator that is stopping can hold its AVD a little longer than adb lists it, and a new one then stops at once ("multiple emulators with the same AVD"): `start` tries again.
 - After `adb reboot`, the old Android still answers for a while, and says that it has started. Only a new boot ID tells them apart.
 - A second SIGINT ends `screenrecord` before its video is complete.
 - An emulator is started by a shell that ends at once, so it outlives the call and the app. A recording is the opposite: a loop next to its `adb` ends it when the app is gone.
+- No `deinit` runs when an app ends, so the video of its recording stays on the device. The name of a video says from which Mac and which process it is (`DeviceVideo`), and `startRecording` first deletes those whose process is gone. That no recorder runs is no sign: after its time limit, a recording waits for `stop()`.
 
 To grow the API:
 
@@ -59,7 +61,7 @@ To grow the API:
 
 Swift Testing (`@Suite`, `@Test`, `#expect`), not XCTest.
 
-- **`StubRunner`** stands in for adb and the emulator: tests check the exact commands, and answer with what the real tools print.
+- **`StubRunner`** stands in for adb and the emulator: tests check the exact commands, and answer with what the real tools print. The question which AVD has the port, before each command on an emulator, is answered by the stub and not recorded.
 - **`StandInDevice`** is adb, an emulator and a device as small shell programs, run by the real `ProcessRunner`: for quoting, signals, cancelling, and what outlives a call.
 - **`EveryAreaTests`** run each call of every area cancelled, without adb, and with a device that is gone. Add a new call to its list.
 - A wait in a test goes through `eventually`, which gives up after 10 seconds.

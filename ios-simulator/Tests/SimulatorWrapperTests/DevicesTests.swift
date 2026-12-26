@@ -23,9 +23,28 @@ import Testing
             id: Fixtures.booted, name: "iPhone 17 Pro", state: .booted,
             runtime: Simulator.Runtime(identifier: "com.apple.CoreSimulator.SimRuntime.iOS-26-2", name: "iOS 26.2"),
             deviceType: "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro", isAvailable: true,
-            dataFolder: URL(filePath: "/Users/me/Library/Developer/CoreSimulator/Devices/\(Fixtures.booted)/data", directoryHint: .isDirectory)
+            dataFolder: URL(filePath: "/Users/me/Library/Developer/CoreSimulator/Devices/\(Fixtures.booted)/data", directoryHint: .isDirectory),
+            lastStarted: Date(timeIntervalSince1970: 1_767_914_700)  // 2026-01-08T23:25:00Z
         ))
         #expect(devices[3].deviceType == nil, "Xcode no longer has this model")
+        #expect(devices[4].lastStarted == nil, "it never started")
+    }
+
+    /// The state is the same before and after a quick restart.
+    @Test func aRestartShowsInTheTimeOfTheLastStart() async throws {
+        let restarted = Fixtures.list.replacingOccurrences(of: "2026-01-08T23:25:00Z", with: "2026-01-08T23:25:09Z")
+        let runner = StubRunner(.out(Fixtures.list), .out(restarted))
+        let before = try await runner.client().devices()[2], after = try await runner.client().devices()[2]
+        #expect(before.state == .booted && after.state == .booted)
+        #expect(before != after)
+        #expect(try #require(after.lastStarted).timeIntervalSince(#require(before.lastStarted)) == 9)
+    }
+
+    @Test(arguments: ["", "yesterday", "2026-01-08"]) func aTimeThatCannotBeReadIsNoReasonToListNoDevices(time: String) async throws {
+        let list = Fixtures.list.replacingOccurrences(of: "2026-01-08T23:25:00Z", with: time)
+        let devices = try await StubRunner(.out(list)).client().devices()
+        #expect(devices.count == 8)
+        #expect(devices[2].lastStarted == nil)
     }
 
     @Test(arguments: [
