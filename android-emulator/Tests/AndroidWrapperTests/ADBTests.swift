@@ -131,14 +131,44 @@ import Testing
         #expect(runner.calls.isEmpty)
     }
 
-    @Test func anEmulatorThatDoesNotAnswerMayOnlyBeBusy() async throws {
+    /// Until Android has started, it may not answer on a busy Mac, and adb lists it already: as offline, and then as online. It would run
+    /// the command as soon as it can.
+    @Test(arguments: callsOnADevice.indices, ["offline", "device"]) func anEmulatorThatDoesNotAnswerIsLeftAlone(index: Int, state: String) async {
+        let (name, call) = Self.callsOnADevice[index]
         let runner = StubRunner(avd: nil) { call in
             if call.command == .avdName { throw CommandError.timedOut }
+            return call.command.first == "devices" ? .out("List of devices attached\nemulator-5554          \(state) transport_id:1\n") : .ok
+        }
+        // `waitUntilBooted` asks again until its time is up.
+        let error: Android.Error = state == "offline" && name != "devices.waitUntilBooted" ? .notReady(.offline) : .timedOut
+        let settings = Android.Settings(timeout: 1, bootTimeout: 1, longTimeout: 1)
+        await #expect(throws: error, "\(name)") { try await call(runner.client(settings: settings)) }
+        #expect(runner.commands.allSatisfy { $0 == .avdName || $0 == ["devices", "-l"] }, "\(name)")
+    }
+
+    /// It may be busy, as while it saves a snapshot. A call that gave up sooner would fail where it could just wait.
+    @Test func anEmulatorGetsAsLongToSayItsAVDAsForAQuickCommand() async throws {
+        let runner = StubRunner(avd: nil) { $0.command == .avdName ? .out("Pixel_9_API_36\r\nOK\r\n") : .out("1\n") }
+        let client = runner.client(settings: .defaults)
+        try await client.files.makeFolder("/sdcard/a", on: .emulator)
+        try await client.files.delete("/sdcard/a", on: .emulator)
+        try await client.devices.waitUntilBooted(.emulator)
+        #expect(runner.calls.filter { $0.command == .avdName }.map(\.timeout) == [30, 30, 10])
+        #expect(runner.calls.filter { $0.command != .avdName }.map(\.timeout) == [30, 600, 10])
+    }
+
+    /// Whatever adb lists: it can be behind.
+    @Test(arguments: [
+        (.err("error: could not connect to TCP port 5554: Connection refused\n"), .notFound), (.out(""), .notFound),
+        (.out("KO: unknown command, try 'help'\r\n"), .failed("unknown command, try 'help'")),
+    ] as [(CommandResult, Android.Error)])
+    func anEmulatorThatDoesNotSayItsAVDIsLeftAlone(answer: CommandResult, error: Android.Error) async {
+        let runner = StubRunner(avd: nil) { call in
+            if call.command == .avdName { return answer }
             return call.command.first == "devices" ? .out("List of devices attached\nemulator-5554          device transport_id:1\n") : .ok
         }
-        try await runner.client(settings: .defaults).files.makeFolder("/sdcard/a", on: .emulator)
-        #expect(runner.commands == [.avdName, ["devices", "-l"], ["shell", "mkdir -p /sdcard/a"]])
-        #expect(runner.calls.first?.timeout == 5, "it isn't waited for as long as for a command")
+        await #expect(throws: error) { try await runner.client().files.makeFolder("/sdcard/a", on: .emulator) }
+        #expect(runner.commands == [.avdName])
     }
 
     @Test func onlyAnEmulatorWithANameIsAskedForIt() async throws {

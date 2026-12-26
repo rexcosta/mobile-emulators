@@ -3,7 +3,8 @@ import Testing
 @testable import AndroidWrapper
 
 /// adb, the emulator and a device, as small shell programs in a folder of the test: the real runner starts them, and the
-/// device's shell is this Mac's.
+/// device's shell is this Mac's. In that folder, the file "state" is what adb says of the emulator. While there is a file
+/// "silent", the emulator doesn't answer. As the real one, it still does later what it was told by then.
 final class StandInDevice: Sendable {
     let folder: TemporaryFolder
     /// What stands for /data/local/tmp.
@@ -43,12 +44,15 @@ final class StandInDevice: Sendable {
             case $1 in
             devices)
                 echo 'List of devices attached'
-                if [ -e "$root/running" ]; then echo 'emulator-5554          device product:p model:sdk_gphone64_arm64 device:d transport_id:1'; fi ;;
+                state=$(cat "$root/state" 2>/dev/null || echo device)
+                if [ -e "$root/running" ]; then echo "emulator-5554          $state product:p model:sdk_gphone64_arm64 device:d transport_id:1"; fi ;;
             emu)
                 [ -e "$root/running" ] || { echo 'error: could not connect to TCP port 5554: Connection refused' >&2; exit 1; }
+                [ "$2" = kill ] && touch "$root/kill"
+                while [ -e "$root/silent" ]; do sleep 0.05; done
                 case "$2 $3" in
                 'avd name') cat "$root/name"; echo OK ;;
-                'kill ') kill "$(cat "$root/running")"; echo 'OK: killing emulator, bye bye' ;;
+                'kill ') echo 'OK: killing emulator, bye bye' ;;
                 esac ;;
             shell) PATH="$root/bin:$PATH" exec /bin/sh -c "$(here "$2")" ;;
             pull) cp -R "$(here "$2")" "$3" ;;
@@ -60,9 +64,9 @@ final class StandInDevice: Sendable {
             [ "$3" = -fail ] && { echo 'INFO         | starting'; echo 'FATAL        | No space left'; exit 1; }
             printf '%s\0' "$@" > "$root/arguments"
             echo "$2" > "$root/name"
-            trap 'rm -f "$root/running"; exit 0' TERM
             echo $$ > "$root/running"
-            while :; do sleep 0.05; done
+            while [ -e "$root/silent" ] || [ ! -e "$root/kill" ]; do sleep 0.05; done
+            rm -f "$root/running" "$root/kill"
             """#,
         "bin/getprop": #"""
             case $1 in

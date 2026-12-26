@@ -16,7 +16,8 @@ extension Android {
 
         /// adb's name for the device, which every call passes on with `-s`: "emulator-5554" for an emulator, the
         /// serial number for a phone. An emulator's is only its port, and the next emulator can get the same one. So a
-        /// call checks that the one at that port still runs `avdName`, and throws `notFound` if it doesn't.
+        /// call checks that the one at that port still runs `avdName`, and throws `notFound` if it doesn't. One that gives
+        /// no answer could be another one that is starting: the call throws `notReady` or `timedOut` then.
         public let serial: String
         public let state: State
         public let isEmulator: Bool
