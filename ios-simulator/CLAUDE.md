@@ -46,6 +46,7 @@ All of it was seen with Xcode 27.2.
 - The help lists `gif` for screenshots, but simctl refuses it.
 - `listapps` prints a property list of the old kind. `PropertyListDecoder` can't read an emoji in it, and `PropertyListSerialization` can.
 - `get_app_container … data` prints "(null)" and exits with 0 for an app without data. With a group's own identifier it answers an unknown group with its help, so the client asks for `groups` and looks for the line.
+- `lastUsedAt` in `list -j` is the time of the last start, to the second. Each start sets it, and it doesn't change while the device runs or when it shuts down. A device that never started has none.
 - `list -j` still has devices whose OS or model was removed. Two runtimes can have the same name, because some are for one model only.
 - An iPhone Duo has two screens of its own, and `io` can't choose: `--display=1` is the outer one, `--display=3` the inner one. The client knows the Duo by its model, and gives no other model the option: `simctl` finds a single screen by itself. An Apple TV has no built-in screen to name, and on an iPhone with one screen, 3 is CarPlay's, which hangs.
 - The Duo starts closed, with the inner screen off, and `simctl` can't open it. The inner screen was only seen while it was off: black. Both screens share the one recording that a device takes at a time.

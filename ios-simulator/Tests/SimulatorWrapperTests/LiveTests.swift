@@ -10,12 +10,14 @@ import Testing
     @Test func aDeviceStartsRestartsAndStops() async throws {
         try await withNewDevice { simulators, device, folder in
             func state() async throws -> Simulator.Device.State? { try await simulators.devices().first?.state }
+            func lastStarted() async throws -> Date? { try await simulators.devices().first?.lastStarted }
 
             let new = try await simulators.devices()
             #expect(new.map(\.id) == [device])
             #expect(new[0].name == "New device" && new[0].state == .shutdown && new[0].isAvailable)
             #expect(new[0].runtime.name.hasPrefix("iOS ") && new[0].deviceType != nil)
             #expect(FileManager.default.fileExists(atPath: new[0].dataFolder.path))
+            #expect(new[0].lastStarted == nil)
 
             try await simulators.shutdown(device)
             try await simulators.shutdownAll()
@@ -34,10 +36,15 @@ import Testing
             async let second: Void = simulators.boot(device)
             _ = try await (first, second)
             #expect(try await state() == .booted)
+            let firstStart = try #require(try await lastStarted())
+            #expect(abs(firstStart.timeIntervalSinceNow) < 300)
             try await simulators.boot(device)
+            #expect(try await lastStarted() == firstStart, "it ran already")
 
             try await simulators.reboot(device)
             #expect(try await state() == .booted)
+            let secondStart = try #require(try await lastStarted())
+            #expect(secondStart > firstStart)
             // Once more for a device that shows it already.
             for _ in 1...2 {
                 try await simulators.waitForHomeScreen(on: device)
@@ -46,6 +53,7 @@ import Testing
             }
             try await simulators.shutdownAll()
             #expect(try await state() == .shutdown)
+            #expect(try await lastStarted() == secondStart, "only a start changes it")
 
             // Shut down before it has finished starting.
             let boot = Task { try await simulators.boot(device) }

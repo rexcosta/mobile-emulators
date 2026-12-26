@@ -36,6 +36,8 @@ struct DeviceList: Decodable {
         var isAvailable: Bool
         var deviceTypeIdentifier: String?
         var dataPath: String
+        /// Such as "2026-01-08T23:25:00Z". Text, and not a `Date`: one that can't be read would take the whole list with it.
+        var lastUsedAt: String?
     }
 
     var runtimes: [Runtime]
@@ -50,7 +52,8 @@ struct DeviceList: Decodable {
                 Simulator.Device(
                     id: $0.udid, name: $0.name, state: Simulator.Device.State(simctl: $0.state), runtime: runtime,
                     deviceType: $0.deviceTypeIdentifier, isAvailable: $0.isAvailable,
-                    dataFolder: URL(filePath: $0.dataPath, directoryHint: .isDirectory)
+                    dataFolder: URL(filePath: $0.dataPath, directoryHint: .isDirectory),
+                    lastStarted: $0.lastUsedAt.flatMap { try? Date($0, strategy: .iso8601) }
                 )
             }
         }
