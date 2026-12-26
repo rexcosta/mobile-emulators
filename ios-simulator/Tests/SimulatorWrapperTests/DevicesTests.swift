@@ -23,28 +23,9 @@ import Testing
             id: Fixtures.booted, name: "iPhone 17 Pro", state: .booted,
             runtime: Simulator.Runtime(identifier: "com.apple.CoreSimulator.SimRuntime.iOS-26-2", name: "iOS 26.2"),
             deviceType: "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro", isAvailable: true,
-            dataFolder: URL(filePath: "/Users/me/Library/Developer/CoreSimulator/Devices/\(Fixtures.booted)/data", directoryHint: .isDirectory),
-            lastStarted: Date(timeIntervalSince1970: 1_767_914_700)  // 2026-01-08T23:25:00Z
+            dataFolder: URL(filePath: "/Users/me/Library/Developer/CoreSimulator/Devices/\(Fixtures.booted)/data", directoryHint: .isDirectory)
         ))
         #expect(devices[3].deviceType == nil, "Xcode no longer has this model")
-        #expect(devices[4].lastStarted == nil, "it never started")
-    }
-
-    /// The state is the same before and after a quick restart.
-    @Test func aRestartShowsInTheTimeOfTheLastStart() async throws {
-        let restarted = Fixtures.list.replacingOccurrences(of: "2026-01-08T23:25:00Z", with: "2026-01-08T23:25:09Z")
-        let runner = StubRunner(.out(Fixtures.list), .out(restarted))
-        let before = try await runner.client().devices()[2], after = try await runner.client().devices()[2]
-        #expect(before.state == .booted && after.state == .booted)
-        #expect(before != after)
-        #expect(try #require(after.lastStarted).timeIntervalSince(#require(before.lastStarted)) == 9)
-    }
-
-    @Test(arguments: ["", "yesterday", "2026-01-08"]) func aTimeThatCannotBeReadIsNoReasonToListNoDevices(time: String) async throws {
-        let list = Fixtures.list.replacingOccurrences(of: "2026-01-08T23:25:00Z", with: time)
-        let devices = try await StubRunner(.out(list)).client().devices()
-        #expect(devices.count == 8)
-        #expect(devices[2].lastStarted == nil)
     }
 
     @Test(arguments: [
@@ -66,6 +47,87 @@ import Testing
         let error = await #expect(throws: Simulator.Error.self) { try await StubRunner(.out("no JSON")).client().devices() }
         guard case .failed(_, let underlying) = error else { throw try #require(error) }
         #expect(underlying is DecodingError)
+    }
+}
+
+/// simctl doesn't say when a device started. The device's own disk does: see `DeviceList`.
+@Suite struct LastStartedTests {
+    private let folder = try! TemporaryFolder()
+    private let time = Date(timeIntervalSince1970: 1_767_914_700)  // 2026-01-08T23:25:00Z
+
+    /// Writes the file that each start leaves on a device's disk.
+    private func write(_ text: String, for device: UUID) throws {
+        let run = folder.url.appending(path: "\(device)/data/var/run")
+        try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: run.appending(path: "launchd_bootstrap.plist"))
+    }
+
+    private func start(_ device: UUID, at time: Date) throws {
+        try write("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+                <key>AbortOnUnknownIPC</key>
+                <true/>
+                <key>Bootstrap</key>
+                <dict>
+                    <key>BinaryOrderPreference</key>
+                    <string>arm64</string>
+                    <key>Child</key>
+                    <dict>
+                        <key>SIMULATOR_BOOT_TIME</key>
+                        <string>\(Int(time.timeIntervalSince1970))</string>
+                        <key>SIMULATOR_UDID</key>
+                        <string>\(device)</string>
+                    </dict>
+                </dict>
+            </dict>
+            </plist>
+            """, for: device)
+    }
+
+    /// What the client says of a device whose disk is in `folder`, when simctl prints `list`.
+    private func lastStarted(_ device: UUID, in list: String = Fixtures.list) async throws -> Date? {
+        let list = list.replacingOccurrences(of: #"\/Users\/me\/Library\/Developer\/CoreSimulator\/Devices"#, with: folder.url.path)
+        return try #require(try await StubRunner(.out(list)).client().devices().first { $0.id == device }).lastStarted
+    }
+
+    /// The state is the same before and after a quick restart.
+    @Test func eachStartChangesIt() async throws {
+        try start(Fixtures.booted, at: time)
+        #expect(try await lastStarted(Fixtures.booted) == time)
+        try start(Fixtures.booted, at: time + 9)
+        #expect(try await lastStarted(Fixtures.booted) == time + 9)
+    }
+
+    /// Xcode sets the time in simctl's list to now when somebody chooses the device to run an app on it.
+    @Test(arguments: [Fixtures.list, Fixtures.listAfterShutdown]) func aDeviceThatIsChosenInXcodeDidNotStart(list: String) async throws {
+        try start(Fixtures.booted, at: time)
+        let chosen = list.replacingOccurrences(of: "2026-01-08T23:25:00Z", with: "2026-01-08T23:28:07Z")
+        #expect(chosen != list)
+        #expect(try await lastStarted(Fixtures.booted, in: chosen) == time)
+    }
+
+    @Test func aDeviceThatNeverStartedHasNone() async throws {
+        #expect(try await lastStarted(Fixtures.device(5)) == nil)
+        #expect(try await lastStarted(Fixtures.booted) == nil, "chosen in Xcode, or erased: simctl has a time, and the disk is new")
+    }
+
+    /// Its disk is a copy. The second clone was also chosen in Xcode, so simctl has a time for it.
+    @Test(arguments: [Fixtures.device(5), Fixtures.booted]) func aCloneDidNotStartWhenItsOriginalDid(clone: UUID) async throws {
+        let original = Fixtures.device(1)
+        try start(original, at: time)
+        try FileManager.default.copyItem(at: folder.url.appending(path: "\(original)"), to: folder.url.appending(path: "\(clone)"))
+        #expect(try await lastStarted(clone, in: Fixtures.listAfterShutdown) == nil)
+        #expect(try await lastStarted(original) == time)
+    }
+
+    /// The file is Apple's own, and the next Xcode may write another one.
+    @Test(arguments: ["", "no property list", #"<plist version="1.0"><dict/></plist>"#])
+    func aFileThatCannotBeReadIsNoReasonToListNoDevices(text: String) async throws {
+        try write(text, for: Fixtures.booted)
+        #expect(try await lastStarted(Fixtures.booted) == nil)
     }
 }
 

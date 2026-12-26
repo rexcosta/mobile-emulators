@@ -22,8 +22,9 @@ extension Simulator {
         public let isAvailable: Bool
         /// The device's own disk: a folder on this Mac, which `FileManager` can read.
         public let dataFolder: URL
-        /// When it last started, to the second; nil when it never did. Only a start changes it. So it tells of a restart
-        /// between two calls of `devices()`, which the state doesn't: it is `booted` in both. A restart ends a recording.
+        /// When it last started, to the second; nil when it never did, or was erased since. Only a start changes it. So it tells
+        /// of a restart between two calls of `devices()`, which the state doesn't: it is `booted` in both. A restart ends a
+        /// recording.
         public let lastStarted: Date?
 
         public init(

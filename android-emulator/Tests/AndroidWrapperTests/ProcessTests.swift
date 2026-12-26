@@ -58,6 +58,21 @@ import Testing
         try await android.emulators.shutDown(next)
     }
 
+    /// On a busy Mac, it can be silent for longer than a call waits. What it is told meanwhile, it does later.
+    @Test(arguments: ["offline", "device"]) func theNextEmulatorIsNotClosedWhileItStartsAndIsSilent(state: String) async throws {
+        let device = try StandInDevice()
+        _ = try await device.client().emulators.start("Medium_Phone")
+        let process = try #require(device.emulatorProcess)
+        _ = try device.folder.file("state", state)
+        let silent = try device.folder.file("silent", "")
+
+        let emulators = device.client(settings: Android.Settings(timeout: 3, longTimeout: 5)).emulators
+        await #expect(throws: state == "offline" ? Android.Error.notReady(.offline) : .timedOut) { try await emulators.shutDown(.emulator) }
+        try FileManager.default.removeItem(at: silent)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(kill(process, 0) == 0, "it goes on with its start")
+    }
+
     @Test func anEmulatorThatStopsAtOnceSaysWhy() async throws {
         let device = try StandInDevice()
         await #expect(throws: Android.Error.failed("No space left")) {

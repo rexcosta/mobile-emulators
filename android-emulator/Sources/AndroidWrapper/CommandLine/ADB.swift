@@ -14,7 +14,7 @@ struct ADB: Sendable {
     /// Runs one adb command on a device, such as `["install", "-r", "/tmp/app.apk"]`. A device that adb can't use throws
     /// `notReady` or `notFound`. Any other failure comes back in the result: what it means depends on the command.
     func run(_ arguments: [String], on device: Android.Device, timeout: TimeInterval? = nil) async throws -> CommandResult {
-        try await checkAVD(of: device)
+        try await checkAVD(of: device, timeout: timeout)
         return try await run(["-s", device.serial] + arguments, timeout: timeout)
     }
 
