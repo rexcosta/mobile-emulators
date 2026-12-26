@@ -36,8 +36,19 @@ struct DeviceList: Decodable {
         var isAvailable: Bool
         var deviceTypeIdentifier: String?
         var dataPath: String
-        /// Such as "2026-01-08T23:25:00Z". Text, and not a `Date`: one that can't be read would take the whole list with it.
-        var lastUsedAt: String?
+
+        /// When it last started. simctl doesn't say: its `lastUsedAt` also changes when the device is chosen in Xcode. But each
+        /// start writes this file, for the device's launchd, with the time in it. The file stays after a shutdown, and an erase
+        /// deletes it. A clone has a copy, which still names the original.
+        var lastStarted: Date? {
+            guard let file = FileManager.default.contents(atPath: "\(dataPath)/var/run/launchd_bootstrap.plist"),
+                let plist = try? PropertyListSerialization.propertyList(from: file, format: nil) as? [String: Any],
+                let environment = (plist["Bootstrap"] as? [String: Any])?["Child"] as? [String: Any],
+                environment["SIMULATOR_UDID"] as? String == udid.uuidString,
+                let time = (environment["SIMULATOR_BOOT_TIME"] as? String).flatMap(TimeInterval.init)
+            else { return nil }
+            return Date(timeIntervalSince1970: time)
+        }
     }
 
     var runtimes: [Runtime]
@@ -53,7 +64,7 @@ struct DeviceList: Decodable {
                     id: $0.udid, name: $0.name, state: Simulator.Device.State(simctl: $0.state), runtime: runtime,
                     deviceType: $0.deviceTypeIdentifier, isAvailable: $0.isAvailable,
                     dataFolder: URL(filePath: $0.dataPath, directoryHint: .isDirectory),
-                    lastStarted: $0.lastUsedAt.flatMap { try? Date($0, strategy: .iso8601) }
+                    lastStarted: $0.lastStarted
                 )
             }
         }
