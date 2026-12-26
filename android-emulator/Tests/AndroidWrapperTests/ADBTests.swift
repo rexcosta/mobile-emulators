@@ -125,6 +125,12 @@ import Testing
         #expect(runner.commands.allSatisfy { $0 == .avdName || $0 == ["devices", "-l"] }, "\(name)")
     }
 
+    @Test func aCommandThatRunsAsLongAsTheAppIsNotForAnotherEmulatorEither() async {
+        let runner = StubRunner(avd: "Medium_Phone", .ok)
+        await #expect(throws: Android.Error.notFound) { try await runner.client().adb.runForThisApp(["shell", "screenrecord"], on: .emulator) { _ in } }
+        #expect(runner.calls.isEmpty)
+    }
+
     @Test func anEmulatorThatDoesNotAnswerMayOnlyBeBusy() async throws {
         let runner = StubRunner(avd: nil) { call in
             if call.command == .avdName { throw CommandError.timedOut }

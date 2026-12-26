@@ -41,6 +41,7 @@ A method of an area:
 - After `adb reboot`, the old Android still answers for a while, and says that it has started. Only a new boot ID tells them apart.
 - A second SIGINT ends `screenrecord` before its video is complete.
 - An emulator is started by a shell that ends at once, so it outlives the call and the app. A recording is the opposite: a loop next to its `adb` ends it when the app is gone.
+- No `deinit` runs when an app ends, so the video of its recording stays on the device. The name of a video says from which Mac and which process it is (`DeviceVideo`), and `startRecording` first deletes those whose process is gone. That no recorder runs is no sign: after its time limit, a recording waits for `stop()`.
 
 To grow the API:
 

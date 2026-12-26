@@ -139,14 +139,46 @@ let hostileNames = [
         try await eventually("the video is deleted") { try FileManager.default.contentsOfDirectory(atPath: device.temporary.path).isEmpty }
     }
 
-    @Test func aRecordingEndsWhenTheAppIsGone() async throws {
-        let device = try StandInDevice()
-        try await device.startEmulator()
-        // This program stands in for an app that is stopped while it records.
+    /// This program stands in for an app that ends while it records.
+    private func startApp() throws -> Process {
         let app = Process()
         app.executableURL = URL(filePath: "/bin/sleep")
         app.arguments = ["30"]
         try app.run()
+        return app
+    }
+
+    @Test func theVideoOfAnAppThatWasKilledIsDeletedByTheNextRecording() async throws {
+        let device = try StandInDevice()
+        try await device.startEmulator()
+        func videos() throws -> Set<String> { Set(try FileManager.default.contentsOfDirectory(atPath: device.temporary.path)) }
+        func startRecording(app: pid_t) async throws -> (recording: any Android.Recording, video: String) {
+            let before = try videos()
+            let recording = try await device.client(appProcess: app).screen.startRecording(of: .emulator, to: device.folder.url.appending(path: "demo.mp4"))
+            try await eventually("it records") { try !videos().subtracting(before).isEmpty }
+            return (recording, try #require(try videos().subtracting(before).first))
+        }
+
+        let killed = try startApp(), other = try startApp()
+        defer { killed.terminate(); other.terminate() }
+        let left = try await startRecording(app: killed.processIdentifier)
+        let running = try await startRecording(app: other.processIdentifier)
+        kill(killed.processIdentifier, SIGKILL)
+        killed.waitUntilExit()
+
+        let next = try await startRecording(app: getpid())
+        #expect(try videos() == [running.video, next.video])
+        try await next.recording.stop()
+        try await running.recording.stop()
+        #expect(try videos() == [])
+        // An app that is killed never lets go of its recording.
+        withExtendedLifetime(left) {}
+    }
+
+    @Test func aRecordingEndsWhenTheAppIsGone() async throws {
+        let device = try StandInDevice()
+        try await device.startEmulator()
+        let app = try startApp()
         defer { app.terminate() }
 
         let ended = Received<Bool>()

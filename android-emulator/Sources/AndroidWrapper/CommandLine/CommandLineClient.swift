@@ -23,7 +23,7 @@ struct CommandLineClient: Android.Client {
     var tools: Android.Tools { adb.locateTools() }
     var devices: any Android.DevicesClient { ADBDevices(adb: adb) }
     var emulators: any Android.EmulatorsClient { ADBEmulators(adb: adb, avdInfo: avdInfo, isRunning: isRunning) }
-    var screen: any Android.ScreenClient { ADBScreen(adb: adb) }
+    var screen: any Android.ScreenClient { ADBScreen(adb: adb, isRunning: isRunning) }
     var files: any Android.FilesClient { ADBFiles(adb: adb) }
     var apps: any Android.AppsClient { ADBApps(adb: adb) }
 }
