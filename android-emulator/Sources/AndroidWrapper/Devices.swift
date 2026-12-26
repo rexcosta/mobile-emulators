@@ -15,11 +15,13 @@ extension Android {
         }
 
         /// adb's name for the device, which every call passes on with `-s`: "emulator-5554" for an emulator, the
-        /// serial number for a phone.
+        /// serial number for a phone. An emulator's is only its port, and the next emulator can get the same one. So a
+        /// call checks that the one at that port still runs `avdName`, and throws `notFound` if it doesn't.
         public let serial: String
         public let state: State
         public let isEmulator: Bool
-        /// The AVD that an emulator runs, such as "Pixel_9_API_36". nil for a phone.
+        /// The AVD that an emulator runs, such as "Pixel_9_API_36". nil for a phone, and for an emulator that doesn't
+        /// say, such as one that is starting: then a call reaches whichever emulator has its port.
         public let avdName: String?
         /// The model as adb lists it, such as "Pixel_8". nil when adb doesn't say.
         public let model: String?

@@ -11,12 +11,17 @@ struct ADB: Sendable {
     /// The app: `runForThisApp` ends its command when this process is gone.
     var appProcess: pid_t = getpid()
 
-    /// Runs one adb command, such as `["install", "-r", "/tmp/app.apk"]`. A device that adb can't use throws `notReady`
-    /// or `notFound`. Any other failure comes back in the result: what it means depends on the command.
-    func run(_ arguments: [String], on device: Android.Device? = nil, timeout: TimeInterval? = nil) async throws -> CommandResult {
+    /// Runs one adb command on a device, such as `["install", "-r", "/tmp/app.apk"]`. A device that adb can't use throws
+    /// `notReady` or `notFound`. Any other failure comes back in the result: what it means depends on the command.
+    func run(_ arguments: [String], on device: Android.Device, timeout: TimeInterval? = nil) async throws -> CommandResult {
+        try await checkAVD(of: device)
+        return try await run(["-s", device.serial] + arguments, timeout: timeout)
+    }
+
+    /// Runs one adb command as it is, such as `["devices", "-l"]`.
+    func run(_ arguments: [String], timeout: TimeInterval? = nil) async throws -> CommandResult {
         guard let adb = locateTools().adb else { throw Android.Error.adbMissing }
-        let target = device.map { ["-s", $0.serial] } ?? []
-        let result = try await runner.run(adb.path, target + arguments, timeout: timeout ?? settings.timeout)
+        let result = try await runner.run(adb.path, arguments, timeout: timeout ?? settings.timeout)
         if result.exitCode != 0, let error = Self.deviceError(in: result.stderr) { throw error }
         return result
     }
@@ -31,7 +36,10 @@ struct ADB: Sendable {
     /// emulator refuses, and prints a line that starts with "KO:".
     func console(_ command: [String], of emulator: Android.Device, timeout: TimeInterval? = nil) async throws -> [String] {
         guard emulator.isEmulator else { throw Android.Error.notAnEmulator }
-        let result = try await run(["emu"] + command, on: emulator, timeout: timeout)
+        return try Self.consoleLines(of: try await run(["emu"] + command, on: emulator, timeout: timeout))
+    }
+
+    static func consoleLines(of result: CommandResult) throws -> [String] {
         var lines = result.text.split(whereSeparator: \.isNewline).map(String.init)
         if let refusal = lines.first(where: { $0.hasPrefix("KO:") }) {
             throw Android.Error.failed(refusal.dropFirst(3).trimmingCharacters(in: .whitespaces))

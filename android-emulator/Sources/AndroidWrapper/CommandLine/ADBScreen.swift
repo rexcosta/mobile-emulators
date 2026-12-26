@@ -149,6 +149,7 @@ extension ADB {
         _ arguments: [String], on device: Android.Device, onErrorLine: @escaping @Sendable (String) -> Void
     ) async throws -> CommandResult {
         guard let adb = locateTools().adb else { throw Android.Error.adbMissing }
+        try await checkAVD(of: device)
         // The shell becomes adb (`exec`). Next to it, a loop looks every 2 seconds whether the app and adb are there.
         let line = #"(while kill -0 "$0" && kill -0 $$; do sleep 2; done; kill $$) >/dev/null 2>&1 & exec "$@""#
         let command = ["-c", line, "\(appProcess)", adb.path, "-s", device.serial] + arguments

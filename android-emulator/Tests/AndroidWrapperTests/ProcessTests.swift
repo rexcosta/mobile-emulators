@@ -19,10 +19,10 @@ import Testing
         let process = try #require(device.emulatorProcess)
         try await Task.sleep(for: .milliseconds(200))
         #expect(kill(process, 0) == 0)
-        #expect(try await emulators.list().map(\.emulator) == [.emulator])
+        #expect(try await emulators.list().map(\.emulator) == [.emulator, nil])
 
         try await emulators.shutDown(emulator)
-        #expect(try await emulators.list().map(\.emulator) == [nil])
+        #expect(try await emulators.list().map(\.emulator) == [nil, nil])
         try await eventually("the emulator ends") { kill(process, 0) != 0 }
     }
 
@@ -42,6 +42,22 @@ import Testing
         #expect(device.emulatorProcess == process)
     }
 
+    /// The next emulator gets the port of the one before, and so its serial.
+    @Test func aDeviceThatAnAppKeepsDoesNotReachTheNextEmulator() async throws {
+        let device = try StandInDevice()
+        let android = device.client()
+        let kept = try await android.emulators.start(name)
+        try await android.emulators.shutDown(kept)
+        let next = try await android.emulators.start("Medium_Phone")
+        #expect(next.serial == kept.serial)
+
+        await #expect(throws: Android.Error.notFound) { try await android.files.delete(device.temporary.path, on: kept) }
+        await #expect(throws: Android.Error.notFound) { try await android.emulators.shutDown(kept) }
+        #expect(device.has("tmp"))
+        #expect(try await android.emulators.list().map(\.emulator) == [nil, next], "it still runs")
+        try await android.emulators.shutDown(next)
+    }
+
     @Test func anEmulatorThatStopsAtOnceSaysWhy() async throws {
         let device = try StandInDevice()
         await #expect(throws: Android.Error.failed("No space left")) {
@@ -59,6 +75,7 @@ let hostileNames = [
 @Suite struct FileProcessTests {
     @Test func aNameWithAnyCharacterGoesThroughEveryCall() async throws {
         let device = try StandInDevice()
+        try await device.startEmulator()
         let files = device.client().files
         let top = device.temporary.path + "/it's a folder $(touch gone)"
         try await files.makeFolder(top, on: .emulator)
@@ -89,6 +106,7 @@ let hostileNames = [
 
     @Test func aLinkToAFolderIsListedAndDeletingItKeepsTheFolder() async throws {
         let device = try StandInDevice()
+        try await device.startEmulator()
         let files = device.client().files
         let folder = device.temporary.path
         try await files.makeFolder("\(folder)/real/inside", on: .emulator)
@@ -104,6 +122,7 @@ let hostileNames = [
 @Suite struct RecordingProcessTests {
     @Test func aStoppedRecordingIsCompleteAndLeavesNothingOnTheDevice() async throws {
         let device = try StandInDevice()
+        try await device.startEmulator()
         let file = device.folder.url.appending(path: "it's a demo.mp4")
         let recording = try await device.client().screen.startRecording(of: .emulator, to: file)
         // On a busy Mac, the stand-in can need longer to begin than the client looks for a video here.
@@ -115,12 +134,14 @@ let hostileNames = [
 
     @Test func aRecordingThatNobodyKeepsEnds() async throws {
         let device = try StandInDevice()
+        try await device.startEmulator()
         _ = try await device.client().screen.startRecording(of: .emulator, to: device.folder.url.appending(path: "demo.mp4"))
         try await eventually("the video is deleted") { try FileManager.default.contentsOfDirectory(atPath: device.temporary.path).isEmpty }
     }
 
     @Test func aRecordingEndsWhenTheAppIsGone() async throws {
         let device = try StandInDevice()
+        try await device.startEmulator()
         // This program stands in for an app that is stopped while it records.
         let app = Process()
         app.executableURL = URL(filePath: "/bin/sleep")

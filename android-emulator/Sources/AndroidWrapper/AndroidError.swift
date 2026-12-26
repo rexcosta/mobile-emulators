@@ -5,7 +5,8 @@ extension Android {
         case adbMissing
         /// The Android SDK has no emulator. Android Studio's SDK Manager installs it.
         case emulatorMissing
-        /// No device, AVD, snapshot, app or file with that name.
+        /// No device, AVD, snapshot, app or file with that name. Also for an emulator whose port another one has now: see
+        /// `Device.serial`.
         case notFound
         /// adb lists the device, but can't use it: it's offline, or a phone hasn't allowed this Mac. Carries its state.
         case notReady(Device.State)

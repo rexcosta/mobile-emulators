@@ -58,7 +58,7 @@ extension ADB {
     func devices() async throws -> [Android.Device] {
         var devices = try await devicesWithoutNames()
         for (index, device) in devices.enumerated() where device.isEmulator {
-            devices[index] = Android.Device(serial: device.serial, state: device.state, isEmulator: true, avdName: try await avdName(of: device), model: device.model)
+            devices[index] = Android.Device(serial: device.serial, state: device.state, isEmulator: true, avdName: try await avdName(at: device.serial), model: device.model)
         }
         return devices
     }
@@ -70,11 +70,24 @@ extension ADB {
         return result.text.split(whereSeparator: \.isNewline).drop { !$0.hasPrefix("List of devices") }.dropFirst().compactMap(Self.device)
     }
 
-    /// The AVD that an emulator runs. nil when its console doesn't say: the emulator is starting or stopping.
-    private func avdName(of emulator: Android.Device) async throws -> String? {
+    /// Throws `notFound` when another emulator has the port of this one by now. The serial of an emulator, such as
+    /// "emulator-5554", is only its port, and the next emulator takes the first free one.
+    func checkAVD(of device: Android.Device) async throws {
+        guard device.isEmulator, let name = device.avdName else { return }
+        let current = try await avdName(at: device.serial)
+        if current == name { return }
+        // One that doesn't answer may only be busy. But one that has just started has its port before adb lists it, and
+        // `adb emu` would reach it.
+        if current == nil, try await devicesWithoutNames().contains(where: { $0.serial == device.serial }) { return }
+        throw Android.Error.notFound
+    }
+
+    /// The AVD of the emulator that has this serial now. nil when its console doesn't say: the emulator is starting,
+    /// stopping or busy.
+    private func avdName(at serial: String) async throws -> String? {
         do {
-            // The console answers at once, or not at all: a stuck emulator shouldn't hold up the list.
-            return try await console(["avd", "name"], of: emulator, timeout: min(settings.timeout, 5)).first
+            // The console answers at once, or not at all: a stuck emulator shouldn't hold up the list, or a call.
+            return try Self.consoleLines(of: try await run(["-s", serial, "emu", "avd", "name"], timeout: min(settings.timeout, 5))).first
         } catch let error where !(error is CancellationError) {
             return nil
         }
